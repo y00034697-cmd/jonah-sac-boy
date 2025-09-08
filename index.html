@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sack-Style Platformer Starter (Phaser 3)</title>
+  <style>
+    html, body { margin:0; padding:0; background:#0e0e12; height:100%; }
+    #game { display:block; margin:0 auto; }
+  </style>
+  <!-- Phaser 3 CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+</head>
+<body>
+  <div id="game"></div>
+  <script>
+    const GAME_W = 960;
+    const GAME_H = 540;
+
+    const config = {
+      type: Phaser.AUTO,
+      parent: 'game',
+      width: GAME_W,
+      height: GAME_H,
+      physics: {
+        default: 'arcade',
+        arcade: {
+          gravity: { y: 1400 },
+          debug: false
+        }
+      },
+      scene: { preload, create, update }
+    };
+
+    let cursors, wasd;
+    let player, platforms, bouncePads, stickers, enemy, flag;
+    let stickerText, infoText, victory = false, stickerCount = 0, stickerTotal = 0;
+
+    const game = new Phaser.Game(config);
+
+    function makeColorTexture(scene, key, w, h, color) {
+      const g = scene.add.graphics();
+      g.fillStyle(color, 1);
+      g.fillRect(0, 0, w, h);
+      g.generateTexture(key, w, h);
+      g.destroy();
+    }
+
+    function preload() {
+      // No external assets — generate simple textures.
+      makeColorTexture(this, 'block', 32, 32, 0x4c566a);      // platform block
+      makeColorTexture(this, 'pad', 32, 16, 0x88c0d0);        // bounce pad
+      makeColorTexture(this, 'player', 28, 32, 0xd08770);     // player
+      makeColorTexture(this, 'sticker', 18, 18, 0xa3be8c);    // collectible
+      makeColorTexture(this, 'enemy', 28, 22, 0xbf616a);      // enemy
+      makeColorTexture(this, 'flag', 22, 32, 0xebcb8b);       // goal
+      // a simple parallax background strip
+      makeColorTexture(this, 'bgHill', 960, 200, 0x202431);
+    }
+
+    function create() {
+      // World size (side-scrolling)
+      const worldWidth = 3200;
+      this.cameras.main.setBackgroundColor('#0e0e12');
+      this.physics.world.setBounds(0, 0, worldWidth, GAME_H);
+
+      // Parallax background tiles
+      const hill = this.add.tileSprite(GAME_W/2, GAME_H-100, GAME_W, 200, 'bgHill').setScrollFactor(0.3);
+
+      // Groups
+      platforms = this.physics.add.staticGroup();
+      bouncePads = this.physics.add.staticGroup();
+      stickers = this.physics.add.group();
+
+      // Ground
+      for (let x = 0; x < worldWidth; x += 64) {
+        const tile = platforms.create(x + 32, GAME_H - 16, 'block');
+        tile.setScale(2, 1).refreshBody();
+      }
+
+      // Some floating platforms (Sackboy-ish flow)
+      const platformList = [
+        { x: 260,  y: 420, w: 5 },
+        { x: 520,  y: 360, w: 4 },
+        { x: 820,  y: 300, w: 6 },
+        { x: 1150, y: 380, w: 5 },
+        { x: 1400, y: 320, w: 4 },
+        { x: 1720, y: 260, w: 6 },
+        { x: 2050, y: 340, w: 5 },
+        { x: 2360, y: 280, w: 4 },
+        { x: 2680, y: 320, w: 5 },
+      ];
+      platformList.forEach(p => {
+        for (let i = 0; i < p.w; i++) {
+          const tile = platforms.create(p.x + i*32, p.y, 'block');
+          tile.refreshBody();
+        }
+      });
+
+      // Bounce pads (springs)
+      const padPositions = [
+        { x: 620, y: GAME_H - 24 },
+        { x: 1160, y: GAME_H - 24 },
+        { x: 2060, y: GAME_H - 24 },
+      ];
+      padPositions.forEach(pos => {
+        const pad = bouncePads.create(pos.x, pos.y, 'pad');
+        pad.refreshBody();
+      });
+
+      // Stickers (collectibles)
+      const stickerPositions = [
+        { x: 260,  y: 380 }, { x: 420, y: 340 },
+        { x: 820,  y: 260 }, { x: 980, y: 260 },
+        { x: 1400, y: 280 }, { x: 1720, y: 220 },
+        { x: 2050, y: 300 }, { x: 2360, y: 240 },
+        { x: 2680, y: 280 }, { x: 3000, y: 240 }
+      ];
+      stickerPositions.forEach(p => {
+        const s = stickers.create(p.x, p.y, 'sticker');
+        s.body.setAllowGravity(false);
+        s.setBounce(0.2);
+      });
+      stickerTotal = stickerPositions.length;
+
+      // Enemy that patrols on a platform
+      enemy = this.physics.add.sprite(1180, 350, 'enemy');
+      enemy.setCollideWorldBounds(true).setImmovable(false);
+      enemy.body.setAllowGravity(true);
+      enemy.setVelocityX(70);
+
+      // Player
+      player = this.physics.add.sprite(80, GAME_H - 64, 'player');
+      player.setCollideWorldBounds(true);
+      player.setDragX(1200);
+      player.setMaxVelocity(280, 900);
+      player.setBounce(0.0);
+
+      // Camera follow
+      this.cameras.main.startFollow(player, true, 0.12, 0.12);
+      this.cameras.main.setBounds(0, 0, worldWidth, GAME_H);
+
+      // Colliders
+      this.physics.add.collider(player, platforms);
+      this.physics.add.collider(enemy, platforms);
+      this.physics.add.collider(stickers, platforms);
+
+      // Overlaps
+      this.physics.add.overlap(player, stickers, (pl, s) => {
+        s.destroy();
+        stickerCount++;
+        stickerText.setText(`Stickers: ${stickerCount}/${stickerTotal}`);
+      });
+
+      // Enemy patrol bounds
+      const enemyLeft = 1120, enemyRight = 1360;
+      this.time.addEvent({
+        delay: 50, loop: true, callback: () => {
+          if (enemy.x <= enemyLeft) enemy.setVelocityX(70);
+          if (enemy.x >= enemyRight) enemy.setVelocityX(-70);
+        }
+      });
+
+      // Bounce pad behavior
+      this.physics.add.overlap(player, bouncePads, () => {
+        if (player.body.touching.down) {
+          player.setVelocityY(-850);
+        }
+      });
+
+      // Player hit enemy
+      this.physics.add.overlap(player, enemy, () => {
+        // If falling onto enemy, bounce; else "reset"
+        if (player.body.velocity.y > 150) {
+          enemy.setTint(0x222222);
+          enemy.disableBody(true, true);
+        } else {
+          respawn(this);
+        }
+      });
+
+      // Finish flag (only wins after collecting all stickers)
+      flag = this.physics.add.staticSprite(worldWidth - 80, GAME_H - 48, 'flag');
+      this.physics.add.overlap(player, flag, () => {
+        if (!victory && stickerCount >= stickerTotal) {
+          victory = true;
+          infoText.setText('You Win! 🎉 Press R to restart');
+          player.setVelocity(0, -200);
+        }
+      });
+
+      // Input
+      cursors = this.input.keyboard.createCursorKeys();
+      wasd = this.input.keyboard.addKeys({
+        up: Phaser.Input.Keyboard.KeyCodes.W,
+        left: Phaser.Input.Keyboard.KeyCodes.A,
+        down: Phaser.Input.Keyboard.KeyCodes.S,
+        right: Phaser.Input.Keyboard.KeyCodes.D,
+        space: Phaser.Input.Keyboard.KeyCodes.SPACE,
+        R: Phaser.Input.Keyboard.KeyCodes.R
+      });
+
+      // HUD
+      stickerText = this.add.text(12, 12, `Stickers: 0/${stickerTotal}`, {
+        fontFamily: 'Arial, sans-serif', fontSize: '18px', color: '#ffffff'
+      }).setScrollFactor(0);
+
+      infoText = this.add.text(12, 36, 'Collect all stickers and reach the flag', {
+        fontFamily: 'Arial, sans-serif', fontSize: '16px', color: '#a0a0a0'
+      }).setScrollFactor(0);
+
+      // Simple parallax updater
+      this.events.on('postupdate', () => {
+        hill.tilePositionX = this.cameras.main.scrollX * 0.6;
+      });
+    }
+
+    function respawn(scene) {
+      player.setTint(0x333333);
+      scene.time.delayedCall(120, () => {
+        player.clearTint();
+        player.setPosition(80, GAME_H - 64);
+        player.setVelocity(0, 0);
+      });
+    }
+
+    function update() {
+      if (victory && Phaser.Input.Keyboard.JustDown(wasd.R)) {
+        this.scene.restart();
+        victory = false; stickerCount = 0;
+        return;
+      }
+
+      const left = cursors.left.isDown || wasd.left.isDown;
+      const right = cursors.right.isDown || wasd.right.isDown;
+      const jumpPressed = Phaser.Input.Keyboard.JustDown(cursors.up) ||
+                          Phaser.Input.Keyboard.JustDown(wasd.up) ||
+                          Phaser.Input.Keyboard.JustDown(wasd.space);
+
+      // Horizontal movement
+      if (left) {
+        player.setAccelerationX(-900);
+        player.setFlipX(true);
+      } else if (right) {
+        player.setAccelerationX(900);
+        player.setFlipX(false);
+      } else {
+        player.setAccelerationX(0);
+      }
+
+      // Jump (coyote time + short hop feel)
+      const onGround = player.body.blocked.down || player.body.touching.down;
+      this.coyoteTimer = this.coyoteTimer ?? 0;
+      if (onGround) {
+        this.coyoteTimer = 120; // ms
+        this.jumpBuffer = 0;
+      } else {
+        this.coyoteTimer -= this.game.loop.delta;
+      }
+      if (jumpPressed) this.jumpBuffer = 140; // ms
+      else this.jumpBuffer = Math.max(0, (this.jumpBuffer ?? 0) - this.game.loop.delta);
+
+      if (this.jumpBuffer > 0 && this.coyoteTimer > 0) {
+        player.setVelocityY(-520);
+        this.jumpBuffer = 0;
+        this.coyoteTimer = 0;
+      }
+
+      // Variable jump height (release early to cut jump)
+      if ((cursors.up.isUp && wasd.up.isUp && wasd.space.isUp) && player.body.velocity.y < -120) {
+        player.setVelocityY(-120);
+      }
+    }
+  </script>
+</body>
+</html>
